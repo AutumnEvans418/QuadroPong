@@ -384,6 +384,20 @@ fn draw_game(state: &GameState, my_slot: Option<PlayerSlot>, title: &str) {
         );
     }
 
+    // powerups
+    for p in &state.powerups.pickups {
+        if !p.active { continue; }
+        let (r,g,b) = p.kind.color_rgb();
+        let color = Color::from_rgba(r,g,b,255);
+        let x = offset_x + p.pos.x * sx;
+        let y = offset_y + p.pos.y * sy;
+        draw_circle(x, y, p.radius * sx, color);
+        draw_circle_lines(x, y, p.radius * sx, 2.0, WHITE);
+        let label = p.kind.label();
+        let dims = measure_text(label, None, 14, 1.0);
+        draw_text(label, x - dims.width / 2.0, y + 4.0, 14.0, BLACK);
+    }
+
     // ball
     draw_circle(
         offset_x + state.ball.pos.x * sx,
@@ -450,6 +464,20 @@ fn draw_hud(state: &GameState, ox: f32, oy: f32, area: f32) {
         };
         let color = slot_color(slot, None);
         draw_text(&label, x, y, font, color);
+    }
+
+    // Active powerup effects summary
+    if !state.powerups.effects.is_empty() {
+        let mut lines: Vec<String> = Vec::new();
+        for e in &state.powerups.effects {
+            let target = match e.target {
+                pong_core::EffectTarget::Ball => "Ball".to_string(),
+                pong_core::EffectTarget::Slot(s) => format!("{:?}", s),
+            };
+            lines.push(format!("{}: {} ({:.1}s)", target, e.kind.label(), e.remaining_ticks as f32 / 60.0));
+        }
+        let text = lines.join("  |  ");
+        draw_text(&text, ox + 10.0, oy + area + 28.0, 18.0, Color::from_rgba(220, 220, 180, 255));
     }
 }
 

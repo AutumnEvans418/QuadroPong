@@ -30,7 +30,7 @@ Goal: Rust version of QuadroPong (4-player pong) with local + online multiplayer
 - [x] Docs: run/test commands for desktop/web/server (`src/rust/README.md`)
 
 ## Phase 2 - Parity extras
-- [ ] Powerups
+- [x] Powerups (Big/Small Paddle, Big/Small Ball, Fast Paddle/Ball, Stun, Hold) - pickup + timed effects in core
 - [ ] Asteroids / boss hooks
 - [ ] Save/load game state
 - [ ] Menu/settings (volume/fullscreen/game settings)

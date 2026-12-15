@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::powerups::{self, PowerUpManager};
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub enum PlayerSlot {
     Bottom,
@@ -139,10 +141,14 @@ pub struct GameState {
     pub last_loser: Option<PlayerSlot>,
     pub paused: bool,
     pub game_over: bool,
+    pub powerups: PowerUpManager,
+    pub ball_last_hit_by: Option<PlayerSlot>,
 }
 
 impl GameState {
     pub fn new(config: GameConfig, mode: GameMode) -> Self {
+        let mut powerups = PowerUpManager::new();
+        powerups.spawn_defaults(&config);
         let mut state = Self {
             paddles: [
                 make_paddle(PlayerSlot::Bottom, &config),
@@ -169,6 +175,8 @@ impl GameState {
             last_loser: None,
             paused: false,
             game_over: false,
+            powerups,
+            ball_last_hit_by: None,
         };
         state.reset_ball(None);
         state
@@ -212,6 +220,12 @@ impl GameState {
         }
         self.tick += 1;
 
+        // Tick powerup effects
+        let expired = self.powerups.tick_effects();
+        for e in expired {
+            powerups::revert_ball_effect(e.kind, &mut self.ball, &self.config, &self.powerups);
+        }
+
         // Move paddles
         for slot in ALL_SLOTS {
             let i = slot.index();
@@ -219,7 +233,9 @@ impl GameState {
                 continue;
             }
             let axis = inputs[i].axis.clamp(-1.0, 1.0);
-            move_paddle(&mut self.paddles[i], axis, &self.config, dt);
+            let speed = powerups::effective_paddle_speed(self.config.paddle_speed, slot, &self.powerups);
+            let len = powerups::effective_paddle_len(self.config.paddle_len, slot, &self.powerups);
+            move_paddle(&mut self.paddles[i], axis, &self.config, speed, len, dt);
         }
 
         if self.serve_countdown > 0 {
@@ -235,6 +251,9 @@ impl GameState {
 
         self.resolve_collisions();
 
+        // Powerup pickups
+        self.powerups.update(&mut self.ball, self.ball_last_hit_by, &self.config);
+
         self.check_goals();
     }
 
@@ -246,7 +265,16 @@ impl GameState {
             if !self.players[i].active {
                 continue;
             }
-            collide_ball_paddle(&mut self.ball, &self.paddles[i], slot, c);
+            if collide_ball_paddle(&mut self.ball, &self.paddles[i], slot, c) {
+                self.ball_last_hit_by = Some(slot);
+                // Preserve fast-ball effect speed if active
+                if self.powerups.has_effect(powerups::EffectTarget::Ball, powerups::PowerUpType::FastBall) {
+                    let speed = (self.ball.vel.x * self.ball.vel.x + self.ball.vel.y * self.ball.vel.y).sqrt().max(0.0001);
+                    let target = c.ball_speed * 1.5;
+                    self.ball.vel.x = self.ball.vel.x / speed * target;
+                    self.ball.vel.y = self.ball.vel.y / speed * target;
+                }
+            }
         }
 
         // Walls on inactive sides only (active sides are goals)
@@ -439,8 +467,8 @@ fn make_paddle(slot: PlayerSlot, c: &GameConfig) -> Paddle {
     }
 }
 
-fn paddle_axis_limits(c: &GameConfig) -> (f32, f32) {
-    let half_len = c.paddle_len / 2.0;
+fn paddle_axis_limits(c: &GameConfig, paddle_len: f32) -> (f32, f32) {
+    let half_len = paddle_len / 2.0;
     // Paddle's inner edge is at paddle_margin + thickness/2 from the side.
     // Corner chamfer x + y >= corner_cut means at y_inner, x >= corner_cut - y_inner.
     let y_inner = c.paddle_margin + c.paddle_thickness / 2.0;
@@ -450,9 +478,10 @@ fn paddle_axis_limits(c: &GameConfig) -> (f32, f32) {
     (min.min(max), max.max(min))
 }
 
-fn move_paddle(p: &mut Paddle, axis: f32, c: &GameConfig, dt: f32) {
-    let delta = axis * c.paddle_speed * dt;
-    let (min, max) = paddle_axis_limits(c);
+fn move_paddle(p: &mut Paddle, axis: f32, c: &GameConfig, speed: f32, paddle_len: f32, dt: f32) {
+    let delta = axis * speed * dt;
+    p.len = paddle_len;
+    let (min, max) = paddle_axis_limits(c, paddle_len);
     match p.slot {
         PlayerSlot::Bottom | PlayerSlot::Top => {
             p.pos.x += delta;
@@ -460,10 +489,9 @@ fn move_paddle(p: &mut Paddle, axis: f32, c: &GameConfig, dt: f32) {
         }
         PlayerSlot::Left | PlayerSlot::Right => {
             p.pos.y += delta;
-            // use same limits (arena is square in default; handle rectangular too)
             let y_inner = c.paddle_margin + c.paddle_thickness / 2.0;
             let corner_limit = (c.corner_cut - y_inner).max(0.0);
-            let half_len = c.paddle_len / 2.0;
+            let half_len = paddle_len / 2.0;
             let min_y = half_len + corner_limit;
             let max_y = c.height - half_len - corner_limit;
             p.pos.y = p.pos.y.clamp(min_y.min(max_y), max_y.max(min_y));
@@ -475,7 +503,7 @@ fn paddle_rect(p: &Paddle, c: &GameConfig) -> (f32, f32, f32, f32) {
     // returns min_x, min_y, max_x, max_y
     match p.slot {
         PlayerSlot::Bottom | PlayerSlot::Top => {
-            let half_len = c.paddle_len / 2.0;
+            let half_len = p.len / 2.0;
             let half_t = c.paddle_thickness / 2.0;
             (
                 p.pos.x - half_len,
@@ -486,7 +514,7 @@ fn paddle_rect(p: &Paddle, c: &GameConfig) -> (f32, f32, f32, f32) {
         }
         PlayerSlot::Left | PlayerSlot::Right => {
             let half_t = c.paddle_thickness / 2.0;
-            let half_len = c.paddle_len / 2.0;
+            let half_len = p.len / 2.0;
             (
                 p.pos.x - half_t,
                 p.pos.y - half_len,
@@ -525,9 +553,9 @@ fn collide_ball_corners(ball: &mut Ball, c: &GameConfig) {
     }
 }
 
-fn collide_ball_paddle(ball: &mut Ball, paddle: &Paddle, slot: PlayerSlot, c: &GameConfig) {
+fn collide_ball_paddle(ball: &mut Ball, paddle: &Paddle, slot: PlayerSlot, c: &GameConfig) -> bool {
     if !paddle.alive {
-        return;
+        return false;
     }
     let (min_x, min_y, max_x, max_y) = paddle_rect(paddle, c);
     let closest_x = ball.pos.x.clamp(min_x, max_x);
@@ -535,7 +563,7 @@ fn collide_ball_paddle(ball: &mut Ball, paddle: &Paddle, slot: PlayerSlot, c: &G
     let dx = ball.pos.x - closest_x;
     let dy = ball.pos.y - closest_y;
     if dx * dx + dy * dy > ball.radius * ball.radius {
-        return;
+        return false;
     }
 
     // reflect based on side and add "english" based on hit offset
@@ -543,33 +571,34 @@ fn collide_ball_paddle(ball: &mut Ball, paddle: &Paddle, slot: PlayerSlot, c: &G
         PlayerSlot::Bottom => {
             ball.pos.y = min_y - ball.radius - 0.5;
             ball.vel.y = -ball.vel.y.abs();
-            let offset = ((ball.pos.x - paddle.pos.x) / (c.paddle_len / 2.0)).clamp(-1.0, 1.0);
+            let offset = ((ball.pos.x - paddle.pos.x) / (paddle.len / 2.0)).clamp(-1.0, 1.0);
             ball.vel.x = c.ball_speed * offset * 0.8 + ball.vel.x * 0.2;
         }
         PlayerSlot::Top => {
             ball.pos.y = max_y + ball.radius + 0.5;
             ball.vel.y = ball.vel.y.abs();
-            let offset = ((ball.pos.x - paddle.pos.x) / (c.paddle_len / 2.0)).clamp(-1.0, 1.0);
+            let offset = ((ball.pos.x - paddle.pos.x) / (paddle.len / 2.0)).clamp(-1.0, 1.0);
             ball.vel.x = c.ball_speed * offset * 0.8 + ball.vel.x * 0.2;
         }
         PlayerSlot::Left => {
             ball.pos.x = max_x + ball.radius + 0.5;
             ball.vel.x = ball.vel.x.abs();
-            let offset = ((ball.pos.y - paddle.pos.y) / (c.paddle_len / 2.0)).clamp(-1.0, 1.0);
+            let offset = ((ball.pos.y - paddle.pos.y) / (paddle.len / 2.0)).clamp(-1.0, 1.0);
             ball.vel.y = c.ball_speed * offset * 0.8 + ball.vel.y * 0.2;
         }
         PlayerSlot::Right => {
             ball.pos.x = min_x - ball.radius - 0.5;
             ball.vel.x = -ball.vel.x.abs();
-            let offset = ((ball.pos.y - paddle.pos.y) / (c.paddle_len / 2.0)).clamp(-1.0, 1.0);
+            let offset = ((ball.pos.y - paddle.pos.y) / (paddle.len / 2.0)).clamp(-1.0, 1.0);
             ball.vel.y = c.ball_speed * offset * 0.8 + ball.vel.y * 0.2;
         }
     }
-    // normalize to configured speed
+    // normalize to configured speed (powerup may have changed speed; keep current magnitude direction)
     let speed = (ball.vel.x * ball.vel.x + ball.vel.y * ball.vel.y).sqrt().max(0.0001);
     let target = c.ball_speed;
     ball.vel.x = ball.vel.x / speed * target;
     ball.vel.y = ball.vel.y / speed * target;
+    true
 }
 
 fn opposite(slot: PlayerSlot) -> Option<PlayerSlot> {
@@ -693,7 +722,7 @@ mod tests {
         for _ in 0..1000 {
             state.step(&inputs, 0.1);
         }
-        let (min, max) = paddle_axis_limits(&state.config);
+        let (min, max) = paddle_axis_limits(&state.config, state.config.paddle_len);
         let x = state.paddles[PlayerSlot::Bottom.index()].pos.x;
         assert!(x >= min - 0.001 && x <= max + 0.001, "paddle x {x} not clamped to [{min},{max}]");
     }
@@ -779,7 +808,7 @@ mod tests {
         for _ in 0..2000 {
             state.step(&inputs_left, 0.016);
         }
-        let (min, _max) = paddle_axis_limits(&state.config);
+        let (min, _max) = paddle_axis_limits(&state.config, state.config.paddle_len);
         let x = state.paddles[PlayerSlot::Bottom.index()].pos.x;
         assert!(x >= min - 0.01);
     }
