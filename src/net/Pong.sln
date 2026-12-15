@@ -8,13 +8,13 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Solution Items", "Solution 
 		README.md = README.md
 	EndProjectSection
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PongGame", "Pong\PongGame.csproj", "{137AB22C-A1B8-45AE-A00E-F98E019C5AF4}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "PongGame", "src\net\Pong\PongGame.csproj", "{137AB22C-A1B8-45AE-A00E-F98E019C5AF4}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Tests", "Tests\Tests.csproj", "{8D0C37BF-1D49-41CE-9200-6BD1A458338A}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Tests", "src\net\Tests\Tests.csproj", "{8D0C37BF-1D49-41CE-9200-6BD1A458338A}"
 EndProject
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Server", "Server\Server.csproj", "{5178F2EF-F331-4B10-81CE-35A5C0971128}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Server", "src\net\Server\Server.csproj", "{5178F2EF-F331-4B10-81CE-35A5C0971128}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Core", "Core\Core.csproj", "{3CAFD9B3-F104-4E88-BA1A-7D6C95A550BF}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Core", "src\net\Core\Core.csproj", "{3CAFD9B3-F104-4E88-BA1A-7D6C95A550BF}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

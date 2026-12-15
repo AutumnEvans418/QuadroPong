@@ -59,24 +59,25 @@ namespace MyGame
 
             _graphics = new GraphicsDeviceManager(this)
             {
-                PreferMultiSampling = true,
+                GraphicsProfile = GraphicsProfile.HiDef,
+                PreferMultiSampling = false,
                 PreferredBackBufferHeight = 1000,
                 PreferredBackBufferWidth = 1000,
                 IsFullScreen = _settings.IsFullScreen,
+                SynchronizeWithVerticalRetrace = true,
             };
 
             this.Window.AllowUserResizing = true;
             Window.ClientSizeChanged += WindowOnClientSizeChanged;
+            Exiting += OnExitingGame;
             Content.RootDirectory = "Content";
             IsMouseVisible = true;
         }
 
-        protected override void OnExiting(object sender, EventArgs args)
+        private void OnExitingGame(object? sender, EventArgs args)
         {
-
             level?.SaveGame();
             BlobCache.Shutdown().Wait();
-            base.OnExiting(sender, args);
         }
 
         protected override void Initialize()
