@@ -39,7 +39,10 @@ Optional endpoint env var:
 In-game:
 - Menu: `Tab` mode, `1/Enter` local, `2` online, `E` edit endpoint
 - Local controls: Bottom `A/D`, Top `J/L`, Left `W/S`, Right `Up/Down`
+- AI plays paddles by default in local mode; pressing a paddle's keys takes control of that paddle (persists until reset/`I`)
+- `I` gives all paddles back to AI
 - `P` pause, `R` reset, `Esc` menu
+- Arena uses octagon corner walls (corner shots deflect instead of entering dead corners)
 
 ## Web build (local play)
 ```bash

@@ -104,6 +104,8 @@ pub struct GameConfig {
     pub ball_speed: f32,
     pub max_health: i32,
     pub serve_delay_ticks: u32,
+    /// Corner chamfer size (octagon/stop-sign corners). 0 disables.
+    pub corner_cut: f32,
 }
 
 impl Default for GameConfig {
@@ -119,6 +121,7 @@ impl Default for GameConfig {
             ball_speed: 420.0,
             max_health: 5,
             serve_delay_ticks: 60,
+            corner_cut: 120.0,
         }
     }
 }
@@ -271,6 +274,9 @@ impl GameState {
                 self.ball.vel.x = -self.ball.vel.x.abs();
             }
         }
+
+        // Octagon corner chamfers (deflect corner shots)
+        collide_ball_corners(&mut self.ball, c);
     }
 
     fn check_goals(&mut self) {
@@ -433,18 +439,34 @@ fn make_paddle(slot: PlayerSlot, c: &GameConfig) -> Paddle {
     }
 }
 
+fn paddle_axis_limits(c: &GameConfig) -> (f32, f32) {
+    let half_len = c.paddle_len / 2.0;
+    // Paddle's inner edge is at paddle_margin + thickness/2 from the side.
+    // Corner chamfer x + y >= corner_cut means at y_inner, x >= corner_cut - y_inner.
+    let y_inner = c.paddle_margin + c.paddle_thickness / 2.0;
+    let corner_limit = (c.corner_cut - y_inner).max(0.0);
+    let min = half_len + corner_limit;
+    let max = c.width - half_len - corner_limit;
+    (min.min(max), max.max(min))
+}
+
 fn move_paddle(p: &mut Paddle, axis: f32, c: &GameConfig, dt: f32) {
     let delta = axis * c.paddle_speed * dt;
+    let (min, max) = paddle_axis_limits(c);
     match p.slot {
         PlayerSlot::Bottom | PlayerSlot::Top => {
             p.pos.x += delta;
-            let half = c.paddle_len / 2.0;
-            p.pos.x = p.pos.x.clamp(half, c.width - half);
+            p.pos.x = p.pos.x.clamp(min, max);
         }
         PlayerSlot::Left | PlayerSlot::Right => {
             p.pos.y += delta;
-            let half = c.paddle_len / 2.0;
-            p.pos.y = p.pos.y.clamp(half, c.height - half);
+            // use same limits (arena is square in default; handle rectangular too)
+            let y_inner = c.paddle_margin + c.paddle_thickness / 2.0;
+            let corner_limit = (c.corner_cut - y_inner).max(0.0);
+            let half_len = c.paddle_len / 2.0;
+            let min_y = half_len + corner_limit;
+            let max_y = c.height - half_len - corner_limit;
+            p.pos.y = p.pos.y.clamp(min_y.min(max_y), max_y.max(min_y));
         }
     }
 }
@@ -471,6 +493,34 @@ fn paddle_rect(p: &Paddle, c: &GameConfig) -> (f32, f32, f32, f32) {
                 p.pos.x + half_t,
                 p.pos.y + half_len,
             )
+        }
+    }
+}
+
+fn collide_ball_corners(ball: &mut Ball, c: &GameConfig) {
+    let cut = c.corner_cut;
+    if cut <= 0.0 {
+        return;
+    }
+    let s = std::f32::consts::FRAC_1_SQRT_2;
+    let r = ball.radius;
+    // (dist from chamfer line inward, inward normal nx, ny)
+    let checks = [
+        ((ball.pos.x + ball.pos.y - cut) * s, s, s), // TL
+        (((c.width - ball.pos.x) + ball.pos.y - cut) * s, -s, s), // TR
+        ((ball.pos.x + (c.height - ball.pos.y) - cut) * s, s, -s), // BL
+        (((c.width - ball.pos.x) + (c.height - ball.pos.y) - cut) * s, -s, -s), // BR
+    ];
+    for (dist, nx, ny) in checks {
+        if dist < r {
+            let penetration = r - dist;
+            ball.pos.x += nx * penetration;
+            ball.pos.y += ny * penetration;
+            let vn = ball.vel.x * nx + ball.vel.y * ny;
+            if vn < 0.0 {
+                ball.vel.x -= 2.0 * vn * nx;
+                ball.vel.y -= 2.0 * vn * ny;
+            }
         }
     }
 }
@@ -564,6 +614,47 @@ fn active_serve_dirs(state: &GameState) -> Vec<Vec2> {
     dirs
 }
 
+/// Simple AI: tracks the ball along the paddle's movement axis.
+/// Returns an axis in [-1.0, 1.0]. Intended to be overridden by human input.
+pub fn ai_input_for_slot(state: &GameState, slot: PlayerSlot) -> InputState {
+    if !state.players[slot.index()].active || state.game_over || state.paused {
+        return InputState::default();
+    }
+    let paddle = &state.paddles[slot.index()];
+    let (paddle_center, ball_center) = match slot {
+        PlayerSlot::Bottom | PlayerSlot::Top => (paddle.pos.x, state.ball.pos.x),
+        PlayerSlot::Left | PlayerSlot::Right => (paddle.pos.y, state.ball.pos.y),
+    };
+    let diff = ball_center - paddle_center;
+    let deadzone = state.config.paddle_len * 0.12;
+    let axis = if diff.abs() <= deadzone {
+        0.0
+    } else {
+        (diff / (state.config.paddle_len * 0.35)).clamp(-1.0, 1.0)
+    };
+    InputState { axis }
+}
+
+pub fn ai_inputs(state: &GameState) -> [InputState; 4] {
+    [
+        ai_input_for_slot(state, PlayerSlot::Bottom),
+        ai_input_for_slot(state, PlayerSlot::Top),
+        ai_input_for_slot(state, PlayerSlot::Left),
+        ai_input_for_slot(state, PlayerSlot::Right),
+    ]
+}
+
+/// Merge human input over AI input. Non-zero human axis overrides AI.
+pub fn merge_inputs(ai: [InputState; 4], human: [InputState; 4]) -> [InputState; 4] {
+    std::array::from_fn(|i| {
+        if human[i].axis.abs() > 0.0001 {
+            human[i]
+        } else {
+            ai[i]
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -602,8 +693,9 @@ mod tests {
         for _ in 0..1000 {
             state.step(&inputs, 0.1);
         }
-        let half = state.config.paddle_len / 2.0;
-        assert!(state.paddles[PlayerSlot::Bottom.index()].pos.x <= state.config.width - half + 0.001);
+        let (min, max) = paddle_axis_limits(&state.config);
+        let x = state.paddles[PlayerSlot::Bottom.index()].pos.x;
+        assert!(x >= min - 0.001 && x <= max + 0.001, "paddle x {x} not clamped to [{min},{max}]");
     }
 
     #[test]
@@ -639,5 +731,56 @@ mod tests {
         state.step(&inputs, 0.016);
         assert!(state.game_over);
         assert_eq!(state.winner(), Some(PlayerSlot::Left));
+    }
+
+    #[test]
+    fn ai_tracks_ball_horizontally_for_bottom_paddle() {
+        let mut state = GameState::new(cfg(), GameMode::FourPlayer);
+        state.ball.pos.x = state.paddles[PlayerSlot::Bottom.index()].pos.x + 200.0;
+        let input = ai_input_for_slot(&state, PlayerSlot::Bottom);
+        assert!(input.axis > 0.0);
+    }
+
+    #[test]
+    fn ai_tracks_ball_vertically_for_left_paddle() {
+        let mut state = GameState::new(cfg(), GameMode::FourPlayer);
+        state.ball.pos.y = state.paddles[PlayerSlot::Left.index()].pos.y - 200.0;
+        let input = ai_input_for_slot(&state, PlayerSlot::Left);
+        assert!(input.axis < 0.0);
+    }
+
+    #[test]
+    fn human_input_overrides_ai() {
+        let ai = [InputState { axis: 1.0 }; 4];
+        let mut human = [InputState::default(); 4];
+        human[PlayerSlot::Left.index()] = InputState { axis: -1.0 };
+        let merged = merge_inputs(ai, human);
+        assert_eq!(merged[PlayerSlot::Left.index()].axis, -1.0);
+        assert_eq!(merged[PlayerSlot::Bottom.index()].axis, 1.0);
+    }
+
+    #[test]
+    fn ball_bounces_off_corner_chamfer() {
+        let mut state = GameState::new(cfg(), GameMode::FourPlayer);
+        // Put ball near top-left corner, moving into the corner.
+        state.ball.pos = Vec2::new(20.0, 20.0);
+        state.ball.vel = Vec2::new(-200.0, -200.0);
+        let inputs = [InputState::default(); 4];
+        state.step(&inputs, 0.016);
+        // Should be pushed back into playable area and velocity reflected away from corner.
+        assert!(state.ball.pos.x + state.ball.pos.y >= state.config.corner_cut - 1.0);
+        assert!(state.ball.vel.x > 0.0 || state.ball.vel.y > 0.0);
+    }
+
+    #[test]
+    fn paddle_cannot_enter_corner_chamfer_zone() {
+        let mut state = GameState::new(cfg(), GameMode::FourPlayer);
+        let inputs_left = [InputState { axis: -1.0 }; 4];
+        for _ in 0..2000 {
+            state.step(&inputs_left, 0.016);
+        }
+        let (min, _max) = paddle_axis_limits(&state.config);
+        let x = state.paddles[PlayerSlot::Bottom.index()].pos.x;
+        assert!(x >= min - 0.01);
     }
 }

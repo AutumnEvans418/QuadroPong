@@ -21,6 +21,8 @@ Goal: Rust version of QuadroPong (4-player pong) with local + online multiplayer
 - [x] `pong_core`: unit tests (collision, scoring, reset, protocol serde/version)
 - [x] `pong_server`: WebSocket lobby/server, slot assignment, input relay/state broadcast, configurable bind addr
 - [x] `pong_game`: local 4-player mode (keyboard mapping for 4 paddles)
+- [x] `pong_game`: AI players (enabled by default; pressing a paddle's keys toggles that paddle to human control; `I` returns all to AI)
+- [x] Arena: octagon/stop-sign corner chamfer walls (ball bounces; paddles clamped to reachable area)
 - [x] `pong_game`: online mode (configurable endpoint, connect/join, send input, render remote state) - desktop native client
 - [x] `pong_game`: HUD (scores/health), pause/reset, mode select
 - [x] Web build support (wasm target / macroquad-compatible) - local mode compiles on `wasm32-unknown-unknown`

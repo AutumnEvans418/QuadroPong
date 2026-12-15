@@ -61,6 +61,8 @@ async fn main() {
     let mut state = GameState::new(GameConfig::default(), mode);
     let mut online: Option<net::NetClient> = None;
     let mut my_slot: Option<PlayerSlot> = None;
+    let mut ai_enabled = true;
+    let mut human_controlled = [false; 4]; // toggled on by player input, not per-frame
     let mut status = String::from("Local 4-player pong. Press Enter to start.");
 
     loop {
@@ -78,6 +80,7 @@ async fn main() {
                     &mut endpoint_edit,
                     &mut online,
                     &mut my_slot,
+                    &mut human_controlled,
                     &mut status,
                 );
             }
@@ -89,13 +92,39 @@ async fn main() {
                 if is_key_pressed(KeyCode::P) {
                     state.paused = !state.paused;
                 }
+                if is_key_pressed(KeyCode::I) {
+                    ai_enabled = !ai_enabled;
+                    if ai_enabled {
+                        human_controlled = [false; 4];
+                        status = "AI re-enabled for all paddles (press keys to take control).".into();
+                    } else {
+                        status = "AI disabled.".into();
+                    }
+                }
                 if is_key_pressed(KeyCode::R) {
                     state = GameState::new(GameConfig::default(), mode);
+                    human_controlled = [false; 4];
                 }
 
-                let inputs = gather_local_inputs(mode);
+                let human = gather_local_inputs(mode);
+                for i in 0..4 {
+                    if human[i].axis.abs() > 0.0001 {
+                        human_controlled[i] = true;
+                    }
+                }
+                let ai = pong_core::ai_inputs(&state);
+                let mut inputs = [InputState::default(); 4];
+                for i in 0..4 {
+                    inputs[i] = if ai_enabled && !human_controlled[i] {
+                        ai[i]
+                    } else {
+                        human[i]
+                    };
+                }
                 state.step(&inputs, dt);
-                draw_game(&state, my_slot, &format!("Local - {} (P pause, R reset, Esc menu)", mode_label(mode)));
+                let ai_label = if ai_enabled { "AI:on" } else { "AI:off" };
+                draw_game(&state, my_slot, &format!("Local - {} ({}) P pause, R reset, I AI reset, Esc menu", mode_label(mode), ai_label));
+                draw_status_line(&status);
             }
             AppScreen::Online => {
                 if is_key_pressed(KeyCode::Escape) {
@@ -140,6 +169,7 @@ fn handle_menu_input(
     endpoint_edit: &mut bool,
     online: &mut Option<net::NetClient>,
     my_slot: &mut Option<PlayerSlot>,
+    human_controlled: &mut [bool; 4],
     status: &mut String,
 ) {
     if *endpoint_edit {
@@ -159,8 +189,9 @@ fn handle_menu_input(
     if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Key1) {
         *state = GameState::new(GameConfig::default(), *mode);
         *my_slot = None;
+        *human_controlled = [false; 4];
         *screen = AppScreen::Local;
-        *status = "Local game started.".into();
+        *status = "Local game started. AI controls paddles until you press their keys.".into();
     }
     if is_key_pressed(KeyCode::Key2) {
         *state = GameState::new(GameConfig::default(), *mode);
@@ -271,20 +302,50 @@ fn draw_menu(mode: GameMode, endpoint: &str, endpoint_edit: bool, status: &str) 
     draw_text("2: Connect online", 40.0, 290.0, 30.0, SKYBLUE);
     draw_text(&format!("Server endpoint: {}{}", endpoint, if endpoint_edit { "_" } else { "" }), 40.0, 340.0, 26.0, if endpoint_edit { ORANGE } else { WHITE });
     draw_text("E: edit endpoint (Enter/Esc to finish)", 40.0, 370.0, 22.0, GRAY);
-    draw_text("R: reset local state", 40.0, 400.0, 22.0, GRAY);
+    draw_text("R: reset local state | I: give all paddles back to AI", 40.0, 400.0, 22.0, GRAY);
 
     draw_text("Controls (local):", 40.0, 470.0, 30.0, WHITE);
     draw_text("Bottom: A / D", 60.0, 510.0, 24.0, LIGHTGRAY);
     draw_text("Top:    J / L", 60.0, 540.0, 24.0, LIGHTGRAY);
     draw_text("Left:   W / S", 60.0, 570.0, 24.0, LIGHTGRAY);
     draw_text("Right:  Up / Down", 60.0, 600.0, 24.0, LIGHTGRAY);
-    draw_text("Online: you control your assigned paddle (arrows/WASD fallback).", 40.0, 650.0, 22.0, LIGHTGRAY);
+    draw_text("AI plays paddles until you press that paddle's keys (then you keep control).", 40.0, 640.0, 22.0, LIGHTGRAY);
+    draw_text("Online: you control your assigned paddle (arrows/WASD fallback).", 40.0, 670.0, 22.0, LIGHTGRAY);
 
     draw_status_line(status);
 }
 
 fn draw_status_line(status: &str) {
     draw_text(status, 40.0, screen_height() - 30.0, 22.0, Color::from_rgba(200, 200, 220, 255));
+}
+
+fn draw_arena_octagon(ox: f32, oy: f32, sx: f32, sy: f32, c: &GameConfig) {
+    let w = c.width;
+    let h = c.height;
+    let cut = c.corner_cut.max(0.0);
+    // Octagon points in world coords, clockwise
+    let pts = [
+        (cut, 0.0),
+        (w - cut, 0.0),
+        (w, cut),
+        (w, h - cut),
+        (w - cut, h),
+        (cut, h),
+        (0.0, h - cut),
+        (0.0, cut),
+    ];
+    let color = WHITE;
+    for i in 0..pts.len() {
+        let a = pts[i];
+        let b = pts[(i + 1) % pts.len()];
+        draw_line(ox + a.0 * sx, oy + a.1 * sy, ox + b.0 * sx, oy + b.1 * sy, 3.0, color);
+    }
+    // Highlight corner chamfers (the "stop sign" cut walls)
+    let chamfer_color = Color::from_rgba(255, 120, 120, 255);
+    let chamfers = [((cut, 0.0), (0.0, cut)), ((w - cut, 0.0), (w, cut)), ((w, h - cut), (w - cut, h)), ((0.0, h - cut), (cut, h))];
+    for (a, b) in chamfers {
+        draw_line(ox + a.0 * sx, oy + a.1 * sy, ox + b.0 * sx, oy + b.1 * sy, 4.0, chamfer_color);
+    }
 }
 
 fn draw_game(state: &GameState, my_slot: Option<PlayerSlot>, title: &str) {
@@ -300,12 +361,12 @@ fn draw_game(state: &GameState, my_slot: Option<PlayerSlot>, title: &str) {
         draw_text(&format!("You are: {:?}", slot), 20.0, 68.0, 24.0, YELLOW);
     }
 
-    // arena
-    draw_rectangle_lines(offset_x, offset_y, area_size, area_size, 4.0, WHITE);
+    // arena (octagon / stop-sign shape)
+    draw_arena_octagon(offset_x, offset_y, sx, sy, &state.config);
     let mid_x = offset_x + area_size / 2.0;
     let mid_y = offset_y + area_size / 2.0;
-    draw_line(mid_x, offset_y, mid_x, offset_y + area_size, 1.0, Color::from_rgba(80, 80, 90, 255));
-    draw_line(offset_x, mid_y, offset_x + area_size, mid_y, 1.0, Color::from_rgba(80, 80, 90, 255));
+    draw_line(mid_x, offset_y + state.config.corner_cut * sy, mid_x, offset_y + area_size - state.config.corner_cut * sy, 1.0, Color::from_rgba(80, 80, 90, 255));
+    draw_line(offset_x + state.config.corner_cut * sx, mid_y, offset_x + area_size - state.config.corner_cut * sx, mid_y, 1.0, Color::from_rgba(80, 80, 90, 255));
 
     // paddles
     for p in &state.paddles {
