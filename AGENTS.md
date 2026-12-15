@@ -20,4 +20,12 @@
 - MonoGame content pipeline is configured via `src/net/Pong/Content/Content.mgcb` (built by `MonoGame.Content.Builder.Task`); asset/content changes go through the content project, not just loose files.
 - `ServerClient` (`src/net/Core/ServerClient.cs`) hardcodes the online endpoint to `https://localhost:44397/GameHub` and uses Newtonsoft JSON SignalR protocol; keep client/server protocol changes in sync (`Core` + `Server/GameHub.cs` + client call sites).
 - `src/net/Pong/game.json` is a runtime save-state file present in the source tree; avoid treating it as hand-authored config.
-- `src/rust/` is currently empty. There is no CI/lint/format config in the repo; follow existing C# style in the touched area.
+- No CI/lint/format config in the repo; follow existing style in the touched area.
+
+## Rust version (`src/rust/`, independent workspace)
+- Workspace members: `pong_core` (shared rules + versioned protocol, unit tests), `pong_server` (tokio-tungstenite WebSocket server), `pong_game` (macroquad client).
+- Test/build: `cd src/rust && cargo test` (core has unit tests), `cargo check -p pong_server -p pong_game`.
+- Run server: `cd src/rust && cargo run -p pong_server -- --bind 0.0.0.0:9001 --mode 4p` (env: `PONG_BIND`, `PONG_MODE`, `PONG_TICK_HZ`).
+- Run desktop client: `cd src/rust && cargo run -p pong_game` (endpoint env: `PONG_SERVER_URL`; also editable in-menu).
+- Web: `pong_game` compiles for `wasm32-unknown-unknown` (`cargo check -p pong_game --target wasm32-unknown-unknown`); local play supported, browser online WebSocket client is currently stubbed (desktop online works).
+- Keep game rules/protocol in `pong_core`; protocol messages are versioned (`PROTOCOL_VERSION`).

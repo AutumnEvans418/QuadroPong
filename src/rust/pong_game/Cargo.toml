@@ -1,0 +1,17 @@
+[package]
+name = "pong_game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pong_core = { path = "../pong_core" }
+macroquad = "0.4"
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tungstenite = "0.24"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# WebSocket on wasm is handled via macroquad/quad-net style JS bridge in code; no extra dep required for v1.
